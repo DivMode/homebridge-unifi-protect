@@ -118,10 +118,10 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     await built.patch({ isMotionDetected: true, lastMotion: START });
     built.pass(DURATION / 2);
 
-    // What the camera stack does as HomeKit turns recording off.
+    // What the camera stack does as HomeKit turns recording off. The window it leaves running must not swallow the controller's next update.
     built.force(false);
-    built.pass(DURATION);
-    await built.patch({ lastMotion: START + (180 * 1000) });
+    built.pass(1);
+    await built.patch({ lastMotion: START + (31 * 1000) });
 
     assert.equal(built.sensor(), true, "the motion still going on raises the sensor again");
   });
