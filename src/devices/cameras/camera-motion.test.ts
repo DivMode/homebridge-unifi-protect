@@ -29,6 +29,7 @@ interface MotionCamera {
   health: (healthy: boolean) => void;
   pass: (seconds: number) => void;
   patch: (patch: Partial<ProtectCameraConfig>) => Promise<void>;
+  record: (recording: boolean) => void;
   reports: () => number;
   sensor: () => unknown;
 }
@@ -44,11 +45,11 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
   });
 
   // Build a camera without smart detection, a third-party camera's shape, whose bare motion is what trips its motion sensor, or one whose smart detection does.
-  async function buildMotionCamera(smart = false): Promise<MotionCamera> {
+  async function buildMotionCamera(smart = false, duration = DURATION): Promise<MotionCamera> {
 
     const cameraConfig = makeCameraConfig({ channels: G2_PRO_CHANNELS, ...(smart ? { featureFlags: { hasSmartDetect: true, smartDetectTypes: ["person"] } } : {}) });
     const store = new TestStateStore(makeProtectState({ cameras: [cameraConfig] }));
-    const { clock, controller, logEntries, nvr } = makeTestNvr({ store, userOptions: [ "Enable.Log.Motion", "Enable.Motion.Duration=" + DURATION.toString(),
+    const { clock, controller, logEntries, nvr } = makeTestNvr({ store, userOptions: [ "Enable.Log.Motion", "Enable.Motion.Duration=" + duration.toString(),
       ...(smart ? ["Enable.Motion.SmartDetect"] : []) ] });
     const accessory = makeTestAccessory("Test Camera", "74ACB9000001");
     const camera = configured(new ProtectCamera(nvr as unknown as ProtectNvr, accessory, new TestCameraProjection(cameraConfig.id, store) as unknown as Camera));
@@ -66,6 +67,7 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
       // Second by second, since the test clock moves a whole step before it runs what came due, and a timer armed on the way would count from the step's end.
       pass: (seconds): void => { for(let second = 0; second < seconds; second++) { clock.advance(1000); } },
       patch: async (patch): Promise<void> => { store.pushCameraPatch(cameraConfig.id, patch); await settle(); },
+      record: (recording): void => { assert.ok(camera.stream); camera.stream.hksv = { isRecording: recording } as unknown as typeof camera.stream.hksv; },
       reports: (): number => logEntries.filter(entry => entry.message.includes("Motion detected.")).length,
       sensor: (): unknown => accessory.getService(Service.MotionSensor)?.getCharacteristic(Characteristic.MotionDetected).value
     };
@@ -115,6 +117,55 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     await built.patch({ isMotionDetected: true, lastMotion: START + (90 * 1000) });
 
     assert.equal(built.reports(), 2, "the motion that ended unseen does not hold back the next one");
+  });
+
+  test("does not report the end of a motion whose hold is looked at between the cleared flag and the new lastMotion", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass((DURATION * 2) - 1);
+    await built.patch({ isMotionDetected: false });
+    built.pass(1);
+    await built.patch({ lastMotion: START + (DURATION * 2 * 1000) });
+
+    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
+  });
+
+  test("reports a new motion after motion detection was off while a held one ended", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass(DURATION + 5);
+    built.detectMotion(false);
+    built.pass(5);
+    await built.patch({ isMotionDetected: false });
+    await built.patch({ lastMotion: START + (70 * 1000) });
+    built.pass(10);
+    built.detectMotion(true);
+    built.pass(10);
+    await built.patch({ isMotionDetected: true, lastMotion: START + (90 * 1000) });
+
+    assert.equal(built.reports(), 2, "the hold went as motion detection did, so the next motion is a new one");
+  });
+
+  test("reports a smart detection after recording was turned off during a held motion", async () => {
+
+    built = await buildMotionCamera(true);
+
+    built.record(true);
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass(DURATION + 5);
+
+    assert.equal(built.sensor(), true, "recorded, the camera's bare motion holds its sensor");
+
+    built.record(false);
+    built.force(false);
+    built.pass(25);
+    built.detect("person");
+
+    assert.equal(built.sensor(), true, "the hold went as recording did, so the smart detection raises the sensor");
   });
 
   test("reports motion again after turning recording off cleared the sensor", async () => {
@@ -175,10 +226,14 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
 
   test("clears a motion whose end never arrives", async () => {
 
-    built = await buildMotionCamera();
+    built = await buildMotionCamera(false, 90);
 
     await built.patch({ isMotionDetected: true, lastMotion: START });
-    built.pass(PROTECT_MOTION_HOLD_LIMIT + DURATION);
+    built.pass(PROTECT_MOTION_HOLD_LIMIT + 90 - 1);
+
+    assert.equal(built.sensor(), true, "the sensor stands up to the limit");
+
+    built.pass(1);
 
     assert.equal(built.sensor(), false, "the sensor does not stand forever on a flag the controller never clears");
   });

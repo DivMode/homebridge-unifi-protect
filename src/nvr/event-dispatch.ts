@@ -387,14 +387,18 @@ export class ProtectEventDispatch {
       }
     }
 
-    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. So does a motion the controller
-    // is still reporting as the window closes: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second time. The hold
-    // needs a device whose report is current and ends at the limit, since a report the controller never clears must not hold the sensor forever.
-    const armReset = (held: number): void => this.eventTimers.setTimeout(protectDevice.id, () => {
+    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. A motion the controller is still
+    // reporting as the window closes holds it: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second time. The hold
+    // is looked at every second, so that it goes as soon as anything it stands on does and never keeps a later event from HomeKit. It lasts one look past the
+    // controller's report, since the controller clears that a moment before it moves lastMotion, and ends at the limit, since a report the controller never clears must
+    // not hold the sensor forever.
+    const armReset = (seconds: number, held: number, wasOngoing: boolean): void => this.eventTimers.setTimeout(protectDevice.id, () => {
 
-      if(protectDevice.isMotionOngoing && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (held < PROTECT_MOTION_HOLD_LIMIT)) {
+      const isOngoing = protectDevice.isMotionOngoing;
 
-        armReset(held + protectDevice.hints.motionDuration);
+      if((isOngoing || wasOngoing) && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (held < PROTECT_MOTION_HOLD_LIMIT)) {
+
+        armReset(1, held + 1, isOngoing);
 
         return;
       }
@@ -418,9 +422,9 @@ export class ProtectEventDispatch {
 
         this.nvr.mqtt?.publishGuarded(mqttTopic(protectDevice.mac, mqttTopics.motion.topic), "false");
       }
-    }, protectDevice.hints.motionDuration * 1000);
+    }, seconds * 1000);
 
-    armReset(0);
+    armReset(protectDevice.hints.motionDuration, 0, false);
 
     // We build a unified list of the object events we're interested in: legacy smart detections first, followed by thumbnail-based detections.
     const smartEvents: SmartDetectEventItem[] = [];
