@@ -1,0 +1,101 @@
+/* camera-motion.test.ts: How long HomeKit's motion sensor stands for a motion Protect is still reporting, driven through the real camera, its lastMotion observer and the
+ * real event dispatcher.
+ *
+ * Protect moves a camera's lastMotion when a motion starts and again when it ends, and holds isMotionDetected in between. Without the hold, a motion longer than
+ * Motion.Duration clears while something is still moving, and the lastMotion of its end then reports it a second time.
+ */
+import type { Camera, ProtectCameraConfig } from "unifi-protect";
+import { Characteristic, Service, TestStateStore, makeProtectState, makeTestAccessory } from "../../testing.helpers.ts";
+import { TestCameraProjection, makeCameraConfig } from "../testing.helpers.ts";
+import { afterEach, describe, test } from "node:test";
+import { G2_PRO_CHANNELS } from "../../camera.fixtures.ts";
+import { PROTECT_MOTION_HOLD_LIMIT } from "../../settings.ts";
+import { ProtectCamera } from "./camera.ts";
+import type { ProtectNvr } from "../../nvr/nvr.ts";
+import type { TestClock } from "homebridge-plugin-utils/testing";
+import assert from "node:assert/strict";
+import { configured } from "../device-base.ts";
+import { makeTestNvr } from "../../nvr/testing.helpers.ts";
+import { settle } from "homebridge-plugin-utils/testing";
+
+const DURATION = 60;
+const START = 1700000000000;
+
+interface MotionCamera {
+
+  clock: TestClock;
+  end: () => void;
+  patch: (patch: Partial<ProtectCameraConfig>) => Promise<void>;
+  reports: () => number;
+  sensor: () => unknown;
+}
+
+describe("a motion Protect is still reporting (camera-motion)", () => {
+
+  let built: MotionCamera | undefined;
+
+  afterEach(() => {
+
+    built?.end();
+    built = undefined;
+  });
+
+  // Build a camera without smart detection, a third-party camera's shape, whose bare motion is what trips its motion sensor.
+  async function buildMotionCamera(): Promise<MotionCamera> {
+
+    const cameraConfig = makeCameraConfig({ channels: G2_PRO_CHANNELS });
+    const store = new TestStateStore(makeProtectState({ cameras: [cameraConfig] }));
+    const { clock, controller, logEntries, nvr } = makeTestNvr({ store, userOptions: [ "Enable.Log.Motion", "Enable.Motion.Duration=" + DURATION.toString() ] });
+    const accessory = makeTestAccessory("Test Camera", "74ACB9000001");
+    const camera = configured(new ProtectCamera(nvr as unknown as ProtectNvr, accessory, new TestCameraProjection(cameraConfig.id, store) as unknown as Camera));
+
+    await settle();
+
+    return {
+
+      clock,
+      end: (): void => { camera.cleanup(); controller.abort(); },
+      patch: async (patch): Promise<void> => { store.pushCameraPatch(cameraConfig.id, patch); await settle(); },
+      reports: (): number => logEntries.filter(entry => entry.message.includes("Motion detected.")).length,
+      sensor: (): unknown => accessory.getService(Service.MotionSensor)?.getCharacteristic(Characteristic.MotionDetected).value
+    };
+  }
+
+  test("reports a motion longer than Motion.Duration once, and clears that long after it ends", async () => {
+
+    built = await buildMotionCamera();
+
+    // The timing a third-party camera reported on 2026-12-28: a motion of 128 seconds, its end arriving as a cleared flag and then a new lastMotion.
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.clock.advance(128 * 1000);
+
+    assert.equal(built.sensor(), true, "the sensor stands while Protect still reports the motion");
+
+    await built.patch({ isMotionDetected: false });
+    await built.patch({ lastMotion: START + (128 * 1000) });
+
+    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
+
+    built.clock.advance((DURATION * 1000) - 1);
+
+    assert.equal(built.sensor(), true, "the sensor stands for Motion.Duration after the motion ends");
+
+    built.clock.advance(1);
+
+    assert.equal(built.sensor(), false, "and then clears");
+
+    await built.patch({ isMotionDetected: true, lastMotion: START + (300 * 1000) });
+
+    assert.equal(built.reports(), 2, "a later motion is reported as a new one");
+  });
+
+  test("clears a motion whose end never arrives", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.clock.advance((PROTECT_MOTION_HOLD_LIMIT + DURATION) * 1000);
+
+    assert.equal(built.sensor(), false, "the sensor does not stand forever on a flag the controller never clears");
+  });
+});

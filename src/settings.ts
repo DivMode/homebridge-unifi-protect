@@ -141,6 +141,10 @@ export const PROTECT_MINIMUM_MAJOR_VERSION = 7;
 // Default duration, in seconds, of motion events. Setting this too low will potentially cause a lot of notification spam.
 export const PROTECT_MOTION_DURATION = 10;
 
+// Longest time, in seconds, a camera's motion sensor is held past Motion.Duration on Protect still reporting the motion, so that a report Protect never clears cannot hold
+// it forever.
+export const PROTECT_MOTION_HOLD_LIMIT = 600;
+
 // Default MQTT topic to use when publishing events. This is in the form of: unifi/protect/camera/event
 export const PROTECT_MQTT_TOPIC = "unifi/protect";
 
