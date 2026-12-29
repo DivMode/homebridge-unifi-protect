@@ -5,7 +5,7 @@
 import type { AuthMethod, ProtectEventMetadata, ProtectEventMetadataDetectedThumbnail, TypedEvent } from "unifi-protect";
 import type { HAP, Service } from "homebridge";
 import type { HomebridgePluginLogging, Nullable } from "homebridge-plugin-utils";
-import { PROTECT_DOORBELL_AUTHSENSOR_DURATION, PROTECT_DOORBELL_TRIGGER_DURATION } from "../settings.ts";
+import { PROTECT_DOORBELL_AUTHSENSOR_DURATION, PROTECT_DOORBELL_TRIGGER_DURATION, PROTECT_MOTION_HOLD_LIMIT } from "../settings.ts";
 import { ProtectReservedNames, packageCameraId } from "../types.ts";
 import { TimerRegistry, mqttTopic, resolveMqttTopic } from "homebridge-plugin-utils";
 import type { FirehoseDispatchPayload } from "../diagnostics.ts";
@@ -387,8 +387,24 @@ export class ProtectEventDispatch {
       }
     }
 
-    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window.
-    this.eventTimers.setTimeout(protectDevice.id, () => {
+    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. A motion the controller is still
+    // reporting as the window closes holds a sensor that stands: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a
+    // second time. The hold is looked at every second, so that it goes soon after anything it stands on does. It lasts one look past the controller's report, since the
+    // controller clears that a moment before it moves lastMotion, and ends at the limit, since a report the controller never clears must not hold the sensor forever.
+    const { clock } = this.nvr.platform;
+    const holdUntil = clock.monotonic() + ((protectDevice.hints.motionDuration + PROTECT_MOTION_HOLD_LIMIT) * 1000);
+    const armReset = (delay: number, wasOngoing: boolean): void => this.eventTimers.setTimeout(protectDevice.id, () => {
+
+      const isOngoing = protectDevice.isMotionOngoing;
+      const isStanding = motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value === true;
+      const remaining = holdUntil - clock.monotonic();
+
+      if((isOngoing || wasOngoing) && isStanding && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (remaining > 0)) {
+
+        armReset(Math.min(1000, remaining), isOngoing);
+
+        return;
+      }
 
       motionService.updateCharacteristic(this.hap.Characteristic.MotionDetected, false);
 
@@ -409,7 +425,9 @@ export class ProtectEventDispatch {
 
         this.nvr.mqtt?.publishGuarded(mqttTopic(protectDevice.mac, mqttTopics.motion.topic), "false");
       }
-    }, protectDevice.hints.motionDuration * 1000);
+    }, delay);
+
+    armReset(protectDevice.hints.motionDuration * 1000, false);
 
     // We build a unified list of the object events we're interested in: legacy smart detections first, followed by thumbnail-based detections.
     const smartEvents: SmartDetectEventItem[] = [];

@@ -232,6 +232,13 @@ export abstract class ProtectDevice<D extends ProtectProjectionMap[DeviceCollect
     return this.device.peek() !== undefined;
   }
 
+  // Whether the controller is still reporting a motion on this device, which holds the device's motion sensor past Motion.Duration. Only the camera family answers it.
+  // eslint-disable-next-line @typescript-eslint/class-literal-property-style -- Overridden by the camera's getter; the base cannot be a readonly field.
+  public get isMotionOngoing(): boolean {
+
+    return false;
+  }
+
   // Read a STATE field through the live record non-throwing, returning the supplied default ONLY when the record is absent (a device lingering in the removal grace). A
   // present-but-offline record reads through normally, so HomeKit shows last-known state while offline and a graceful default only once the record itself has vanished.
   // peek() once, default-when-absent: the single chokepoint per fact that makes every pull-path STATE read (HAP onGet, MQTT getValue) unrepresentable-throwing. The

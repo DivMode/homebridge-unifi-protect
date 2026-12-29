@@ -2669,6 +2669,13 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
     return this.fromRecord(canBackHksv, false);
   }
 
+  // Whether Protect is still reporting a motion on a camera whose bare motion is all that trips its motion sensor. Where smart detection trips it, bare motion says
+  // nothing about how long a detection lasts, so nothing is held.
+  public override get isMotionOngoing(): boolean {
+
+    return !this.hints.smartDetect && this.fromRecord(config => config.isMotionDetected, false);
+  }
+
   // The HomeKit Secure Video eligibility reconcile action, read from live state: whether the motion sensor HKSV links to stands on this camera, weighed against the
   // camera's current eligibility. The eligibility observer and the chokepoint's leaf each act on this one answer.
   private get hksvSupportAction(): ReturnType<typeof capabilityReconcileAction> {
