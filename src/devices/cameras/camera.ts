@@ -2669,6 +2669,12 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
     return this.fromRecord(canBackHksv, false);
   }
 
+  // Whether Protect is still reporting a motion on this camera. Read non-throwing, so a camera whose record has vanished in the removal grace reports none.
+  public override get isMotionOngoing(): boolean {
+
+    return this.fromRecord(config => config.isMotionDetected, false);
+  }
+
   // The HomeKit Secure Video eligibility reconcile action, read from live state: whether the motion sensor HKSV links to stands on this camera, weighed against the
   // camera's current eligibility. The eligibility observer and the chokepoint's leaf each act on this one answer.
   private get hksvSupportAction(): ReturnType<typeof capabilityReconcileAction> {

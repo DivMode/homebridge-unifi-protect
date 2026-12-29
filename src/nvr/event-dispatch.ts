@@ -5,7 +5,7 @@
 import type { AuthMethod, ProtectEventMetadata, ProtectEventMetadataDetectedThumbnail, TypedEvent } from "unifi-protect";
 import type { HAP, Service } from "homebridge";
 import type { HomebridgePluginLogging, Nullable } from "homebridge-plugin-utils";
-import { PROTECT_DOORBELL_AUTHSENSOR_DURATION, PROTECT_DOORBELL_TRIGGER_DURATION } from "../settings.ts";
+import { PROTECT_DOORBELL_AUTHSENSOR_DURATION, PROTECT_DOORBELL_TRIGGER_DURATION, PROTECT_MOTION_HOLD_LIMIT } from "../settings.ts";
 import { ProtectReservedNames, packageCameraId } from "../types.ts";
 import { TimerRegistry, mqttTopic, resolveMqttTopic } from "homebridge-plugin-utils";
 import type { FirehoseDispatchPayload } from "../diagnostics.ts";
@@ -387,8 +387,17 @@ export class ProtectEventDispatch {
       }
     }
 
-    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window.
-    this.eventTimers.setTimeout(protectDevice.id, () => {
+    // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. So does a motion the controller
+    // is still reporting when the window closes: clearing it there would end its recording early, and the lastMotion the controller moves as the motion ends would then
+    // report it a second time. The hold is bounded, since a report the controller never clears must not hold the sensor forever.
+    const armReset = (held: number): void => this.eventTimers.setTimeout(protectDevice.id, () => {
+
+      if(protectDevice.isMotionOngoing && (protectDevice.accessory.context.detectMotion !== false) && (held < PROTECT_MOTION_HOLD_LIMIT)) {
+
+        armReset(held + protectDevice.hints.motionDuration);
+
+        return;
+      }
 
       motionService.updateCharacteristic(this.hap.Characteristic.MotionDetected, false);
 
@@ -410,6 +419,8 @@ export class ProtectEventDispatch {
         this.nvr.mqtt?.publishGuarded(mqttTopic(protectDevice.mac, mqttTopics.motion.topic), "false");
       }
     }, protectDevice.hints.motionDuration * 1000);
+
+    armReset(0);
 
     // We build a unified list of the object events we're interested in: legacy smart detections first, followed by thumbnail-based detections.
     const smartEvents: SmartDetectEventItem[] = [];
