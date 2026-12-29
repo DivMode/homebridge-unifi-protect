@@ -388,13 +388,11 @@ export class ProtectEventDispatch {
     }
 
     // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. So does a motion the controller
-    // was still reporting as the window opened or closes: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second
-    // time. The opening counts because the controller clears its report a moment before it moves lastMotion, and the window can close in between. The hold
+    // is still reporting as the window closes: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second time. The hold
     // needs a device whose report is current and ends at the limit, since a report the controller never clears must not hold the sensor forever.
-    const armReset = (held: number, ongoing = protectDevice.isMotionOngoing): void => this.eventTimers.setTimeout(protectDevice.id, () => {
+    const armReset = (held: number): void => this.eventTimers.setTimeout(protectDevice.id, () => {
 
-      if((ongoing || protectDevice.isMotionOngoing) && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) &&
-        (held < PROTECT_MOTION_HOLD_LIMIT)) {
+      if(protectDevice.isMotionOngoing && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (held < PROTECT_MOTION_HOLD_LIMIT)) {
 
         armReset(held + protectDevice.hints.motionDuration);
 
