@@ -23,6 +23,8 @@ const START = 1700000000000;
 interface MotionCamera {
 
   end: () => void;
+  force: (detected: boolean) => void;
+  health: (healthy: boolean) => void;
   pass: (seconds: number) => void;
   patch: (patch: Partial<ProtectCameraConfig>) => Promise<void>;
   reports: () => number;
@@ -53,6 +55,9 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     return {
 
       end: (): void => { camera.cleanup(); controller.abort(); },
+      force: (detected): void => { accessory.getService(Service.MotionSensor)?.updateCharacteristic(Characteristic.MotionDetected, detected); },
+      health: (healthy): void => { nvr.client.connection.isHealthy = healthy; },
+
       // Second by second, since the test clock moves a whole step before it runs what came due, and a timer armed on the way would count from the step's end.
       pass: (seconds): void => { for(let second = 0; second < seconds; second++) { clock.advance(1000); } },
       patch: async (patch): Promise<void> => { store.pushCameraPatch(cameraConfig.id, patch); await settle(); },
@@ -87,6 +92,54 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     await built.patch({ isMotionDetected: true, lastMotion: START + (300 * 1000) });
 
     assert.equal(built.reports(), 2, "a later motion is reported as a new one");
+  });
+
+  test("does not report the end of a motion whose window closes between the cleared flag and the new lastMotion", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass((DURATION * 2) - 1);
+    await built.patch({ isMotionDetected: false });
+    built.pass(1);
+    await built.patch({ lastMotion: START + (DURATION * 2 * 1000) });
+
+    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
+
+    built.pass(DURATION);
+
+    assert.equal(built.sensor(), false, "and the sensor clears Motion.Duration after it");
+  });
+
+  test("reports motion again after turning recording off cleared the sensor", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass(DURATION / 2);
+
+    // What the camera stack does as HomeKit turns recording off.
+    built.force(false);
+    built.pass(DURATION);
+    await built.patch({ lastMotion: START + (180 * 1000) });
+
+    assert.equal(built.sensor(), true, "the motion still going on raises the sensor again");
+  });
+
+  test("reports a motion that starts while the controller is out of reach as a new one", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.health(false);
+    built.pass(DURATION);
+
+    assert.equal(built.sensor(), false, "a report the controller can no longer vouch for holds nothing");
+
+    built.health(true);
+    await built.patch({ lastMotion: START + (100 * 1000) });
+
+    assert.equal(built.reports(), 2, "the motion found on the way back is a new one");
   });
 
   test("clears a motion whose end never arrives", async () => {
