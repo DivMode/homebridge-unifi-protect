@@ -368,8 +368,8 @@ export class ProtectEventDispatch {
       return;
     }
 
-    // Only update HomeKit if we don't have a motion event inflight, or if its sensor was cleared since, as turning recording off does, and the motion is still going on.
-    if(!this.eventTimers.has(protectDevice.id) || (protectDevice.isMotionOngoing && !motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value)) {
+    // Only update HomeKit if we don't have a motion event inflight.
+    if(!this.eventTimers.has(protectDevice.id)) {
 
       // Trigger the motion event in HomeKit.
       motionService.updateCharacteristic(this.hap.Characteristic.MotionDetected, true);
@@ -388,17 +388,18 @@ export class ProtectEventDispatch {
     }
 
     // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. A motion the controller is still
-    // reporting as the window closes holds it: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second time. The hold
-    // is looked at every second, so that it goes soon after anything it stands on does. It lasts one look past the controller's report, since the controller clears that
-    // a moment before it moves lastMotion, and ends at the limit, since a report the controller never clears must not hold the sensor forever.
+    // reporting as the window closes holds a sensor that stands: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a
+    // second time. The hold is looked at every second, so that it goes soon after anything it stands on does. It lasts one look past the controller's report, since the
+    // controller clears that a moment before it moves lastMotion, and ends at the limit, since a report the controller never clears must not hold the sensor forever.
     const { clock } = this.nvr.platform;
     const holdUntil = clock.monotonic() + ((protectDevice.hints.motionDuration + PROTECT_MOTION_HOLD_LIMIT) * 1000);
     const armReset = (delay: number, wasOngoing: boolean): void => this.eventTimers.setTimeout(protectDevice.id, () => {
 
       const isOngoing = protectDevice.isMotionOngoing;
+      const isStanding = motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value === true;
       const remaining = holdUntil - clock.monotonic();
 
-      if((isOngoing || wasOngoing) && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (remaining > 0)) {
+      if((isOngoing || wasOngoing) && isStanding && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) && (remaining > 0)) {
 
         armReset(Math.min(1000, remaining), isOngoing);
 

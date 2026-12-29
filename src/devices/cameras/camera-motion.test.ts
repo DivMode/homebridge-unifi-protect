@@ -162,33 +162,17 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     assert.equal(built.reports(), 2, "the hold went as motion detection did, so the next motion is a new one");
   });
 
-  test("reports motion again after turning recording off cleared the sensor", async () => {
+  test("holds nothing while the sensor is down, as HomeKit's own motion switch or turning recording off leaves it", async () => {
 
     built = await buildMotionCamera();
 
     await built.patch({ isMotionDetected: true, lastMotion: START });
-    built.pass(DURATION / 2);
-
-    // What the camera stack does as HomeKit turns recording off. The window it leaves running must not swallow the controller's next update.
     built.force(false);
-    built.pass(1);
-    await built.patch({ lastMotion: START + (31 * 1000) });
-
-    assert.equal(built.sensor(), true, "the motion still going on raises the sensor again");
-  });
-
-  test("does not report the end of a motion whose sensor turning recording off cleared", async () => {
-
-    built = await buildMotionCamera();
-
-    await built.patch({ isMotionDetected: true, lastMotion: START });
-    built.pass(DURATION / 3);
-    built.force(false);
-    built.pass(10);
+    built.pass(128);
     await built.patch({ isMotionDetected: false });
-    await built.patch({ lastMotion: START + (30 * 1000) });
+    await built.patch({ lastMotion: START + (128 * 1000) });
 
-    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
+    assert.equal(built.sensor(), true, "the end of a motion HomeKit never saw is what reports it");
   });
 
   test("holds nothing on a camera whose smart detection trips its sensor, recorded or not", async () => {
