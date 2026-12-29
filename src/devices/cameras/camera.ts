@@ -739,16 +739,7 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
         return;
       }
 
-      const featureFlags = this.ufp.featureFlags;
-
-      const fire = shouldDeliverBareMotion({
-
-        hksvRecording: this.stream?.isRecordingEnabled ?? false,
-        smartCapable: (featureFlags.smartDetectAudioTypes.length > 0) || (featureFlags.smartDetectTypes.length > 0),
-        smartDetectEnabled: this.hints.smartDetect
-      });
-
-      if(fire) {
+      if(this.deliversBareMotion) {
 
         this.nvr.events.motionEventHandler(this);
       }
@@ -2669,10 +2660,22 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
     return this.fromRecord(canBackHksv, false);
   }
 
-  // Whether Protect is still reporting a motion on this camera. Read non-throwing, so a camera whose record has vanished in the removal grace reports none.
+  // Whether this camera's bare motion trips its motion sensor, the bare-motion policy's decision over the camera's live state. Read non-throwing, so a camera whose
+  // record has vanished in the removal grace delivers none.
+  private get deliversBareMotion(): boolean {
+
+    return this.fromRecord(({ featureFlags }) => shouldDeliverBareMotion({
+
+      hksvRecording: this.stream?.isRecordingEnabled ?? false,
+      smartCapable: (featureFlags.smartDetectAudioTypes.length > 0) || (featureFlags.smartDetectTypes.length > 0),
+      smartDetectEnabled: this.hints.smartDetect
+    }), false);
+  }
+
+  // Whether Protect is still reporting a bare motion that trips this camera's motion sensor. Where smart detection trips it instead, bare motion says nothing about it.
   public override get isMotionOngoing(): boolean {
 
-    return this.fromRecord(config => config.isMotionDetected, false);
+    return this.deliversBareMotion && this.fromRecord(config => config.isMotionDetected, false);
   }
 
   // The HomeKit Secure Video eligibility reconcile action, read from live state: whether the motion sensor HKSV links to stands on this camera, weighed against the

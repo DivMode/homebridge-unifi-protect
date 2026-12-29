@@ -23,6 +23,7 @@ const START = 1700000000000;
 interface MotionCamera {
 
   end: () => void;
+  detect: (type: string) => void;
   force: (detected: boolean) => void;
   health: (healthy: boolean) => void;
   pass: (seconds: number) => void;
@@ -41,12 +42,13 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     built = undefined;
   });
 
-  // Build a camera without smart detection, a third-party camera's shape, whose bare motion is what trips its motion sensor.
-  async function buildMotionCamera(): Promise<MotionCamera> {
+  // Build a camera without smart detection, a third-party camera's shape, whose bare motion is what trips its motion sensor, or one whose smart detection does.
+  async function buildMotionCamera(smart = false): Promise<MotionCamera> {
 
-    const cameraConfig = makeCameraConfig({ channels: G2_PRO_CHANNELS });
+    const cameraConfig = makeCameraConfig({ channels: G2_PRO_CHANNELS, ...(smart ? { featureFlags: { hasSmartDetect: true, smartDetectTypes: ["person"] } } : {}) });
     const store = new TestStateStore(makeProtectState({ cameras: [cameraConfig] }));
-    const { clock, controller, logEntries, nvr } = makeTestNvr({ store, userOptions: [ "Enable.Log.Motion", "Enable.Motion.Duration=" + DURATION.toString() ] });
+    const { clock, controller, logEntries, nvr } = makeTestNvr({ store, userOptions: [ "Enable.Log.Motion", "Enable.Motion.Duration=" + DURATION.toString(),
+      ...(smart ? ["Enable.Motion.SmartDetect"] : []) ] });
     const accessory = makeTestAccessory("Test Camera", "74ACB9000001");
     const camera = configured(new ProtectCamera(nvr as unknown as ProtectNvr, accessory, new TestCameraProjection(cameraConfig.id, store) as unknown as Camera));
 
@@ -54,6 +56,7 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
 
     return {
 
+      detect: (type): void => { nvr.events.motionEventHandler(camera, [type]); },
       end: (): void => { camera.cleanup(); controller.abort(); },
       force: (detected): void => { accessory.getService(Service.MotionSensor)?.updateCharacteristic(Characteristic.MotionDetected, detected); },
       health: (healthy): void => { nvr.client.connection.isHealthy = healthy; },
@@ -124,6 +127,31 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     await built.patch({ lastMotion: START + (31 * 1000) });
 
     assert.equal(built.sensor(), true, "the motion still going on raises the sensor again");
+  });
+
+  test("does not report the end of a motion whose sensor turning recording off cleared", async () => {
+
+    built = await buildMotionCamera();
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.pass(DURATION / 3);
+    built.force(false);
+    built.pass(10);
+    await built.patch({ isMotionDetected: false });
+    await built.patch({ lastMotion: START + (30 * 1000) });
+
+    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
+  });
+
+  test("does not hold a smart detection on the bare motion around it", async () => {
+
+    built = await buildMotionCamera(true);
+
+    await built.patch({ isMotionDetected: true, lastMotion: START });
+    built.detect("person");
+    built.pass(DURATION);
+
+    assert.equal(built.sensor(), false, "the smart detection's own window decides, so the next one is reported");
   });
 
   test("reports a motion that starts while the controller is out of reach as a new one", async () => {

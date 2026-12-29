@@ -368,8 +368,8 @@ export class ProtectEventDispatch {
       return;
     }
 
-    // Only update HomeKit if we don't have a motion event inflight, or if its sensor was cleared since, as turning recording off does.
-    if(!this.eventTimers.has(protectDevice.id) || !motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value) {
+    // Only update HomeKit if we don't have a motion event inflight, or if its sensor was cleared since, as turning recording off does, and the motion is still going on.
+    if(!this.eventTimers.has(protectDevice.id) || (protectDevice.isMotionOngoing && !motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value)) {
 
       // Trigger the motion event in HomeKit.
       motionService.updateCharacteristic(this.hap.Characteristic.MotionDetected, true);
