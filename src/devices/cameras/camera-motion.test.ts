@@ -24,6 +24,7 @@ interface MotionCamera {
 
   end: () => void;
   detect: (type: string) => void;
+  detectMotion: (enabled: boolean) => void;
   force: (detected: boolean) => void;
   health: (healthy: boolean) => void;
   pass: (seconds: number) => void;
@@ -57,6 +58,7 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     return {
 
       detect: (type): void => { nvr.events.motionEventHandler(camera, [type]); },
+      detectMotion: (enabled): void => { accessory.context.detectMotion = enabled; },
       end: (): void => { camera.cleanup(); controller.abort(); },
       force: (detected): void => { accessory.getService(Service.MotionSensor)?.updateCharacteristic(Characteristic.MotionDetected, detected); },
       health: (healthy): void => { nvr.client.connection.isHealthy = healthy; },
@@ -97,21 +99,22 @@ describe("a motion Protect is still reporting (camera-motion)", () => {
     assert.equal(built.reports(), 2, "a later motion is reported as a new one");
   });
 
-  test("does not report the end of a motion whose window closes between the cleared flag and the new lastMotion", async () => {
+  test("reports a new motion after motion detection was off while the last one ended", async () => {
 
     built = await buildMotionCamera();
 
     await built.patch({ isMotionDetected: true, lastMotion: START });
-    built.pass((DURATION * 2) - 1);
+    built.pass(5);
+    built.detectMotion(false);
+    built.pass(5);
     await built.patch({ isMotionDetected: false });
-    built.pass(1);
-    await built.patch({ lastMotion: START + (DURATION * 2 * 1000) });
+    await built.patch({ lastMotion: START + (10 * 1000) });
+    built.pass(20);
+    built.detectMotion(true);
+    built.pass(60);
+    await built.patch({ isMotionDetected: true, lastMotion: START + (90 * 1000) });
 
-    assert.equal(built.reports(), 1, "the end of the motion is not a second motion");
-
-    built.pass(DURATION);
-
-    assert.equal(built.sensor(), false, "and the sensor clears Motion.Duration after it");
+    assert.equal(built.reports(), 2, "the motion that ended unseen does not hold back the next one");
   });
 
   test("reports motion again after turning recording off cleared the sensor", async () => {
