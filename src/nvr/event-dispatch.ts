@@ -368,8 +368,8 @@ export class ProtectEventDispatch {
       return;
     }
 
-    // Only update HomeKit if we don't have a motion event inflight.
-    if(!this.eventTimers.has(protectDevice.id)) {
+    // Only update HomeKit if we don't have a motion event inflight, or if its sensor was cleared since, as turning recording off does.
+    if(!this.eventTimers.has(protectDevice.id) || !motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value) {
 
       // Trigger the motion event in HomeKit.
       motionService.updateCharacteristic(this.hap.Characteristic.MotionDetected, true);
@@ -389,12 +389,12 @@ export class ProtectEventDispatch {
 
     // Reset our motion event after motionDuration. A motion event inside an inflight window re-arms its reset, which extends the window. So does a motion the controller
     // was still reporting as the window opened or closes: clearing it there would leave the lastMotion the controller moves as the motion ends to report it a second
-    // time. The opening counts because the controller clears its report a moment before it moves lastMotion, and the window can close in between. Only a sensor that
-    // still stands, on a device whose report is current, is held, and never past the limit, since a report the controller never clears must not hold it forever.
+    // time. The opening counts because the controller clears its report a moment before it moves lastMotion, and the window can close in between. The hold
+    // needs a device whose report is current and ends at the limit, since a report the controller never clears must not hold the sensor forever.
     const armReset = (held: number, ongoing = protectDevice.isMotionOngoing): void => this.eventTimers.setTimeout(protectDevice.id, () => {
 
-      if((ongoing || protectDevice.isMotionOngoing) && protectDevice.isReachable && (held < PROTECT_MOTION_HOLD_LIMIT) &&
-        (protectDevice.accessory.context.detectMotion !== false) && motionService.getCharacteristic(this.hap.Characteristic.MotionDetected).value) {
+      if((ongoing || protectDevice.isMotionOngoing) && protectDevice.isReachable && (protectDevice.accessory.context.detectMotion !== false) &&
+        (held < PROTECT_MOTION_HOLD_LIMIT)) {
 
         armReset(held + protectDevice.hints.motionDuration);
 
