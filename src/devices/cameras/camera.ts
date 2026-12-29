@@ -739,7 +739,16 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
         return;
       }
 
-      if(this.deliversBareMotion) {
+      const featureFlags = this.ufp.featureFlags;
+
+      const fire = shouldDeliverBareMotion({
+
+        hksvRecording: this.stream?.isRecordingEnabled ?? false,
+        smartCapable: (featureFlags.smartDetectAudioTypes.length > 0) || (featureFlags.smartDetectTypes.length > 0),
+        smartDetectEnabled: this.hints.smartDetect
+      });
+
+      if(fire) {
 
         this.nvr.events.motionEventHandler(this);
       }
@@ -2660,22 +2669,11 @@ export class ProtectCamera extends ProtectDevice<Camera> implements ProtectCamer
     return this.fromRecord(canBackHksv, false);
   }
 
-  // Whether this camera's bare motion trips its motion sensor, the bare-motion policy's decision over the camera's live state. Read non-throwing, so a camera whose
-  // record has vanished in the removal grace delivers none.
-  private get deliversBareMotion(): boolean {
-
-    return this.fromRecord(({ featureFlags }) => shouldDeliverBareMotion({
-
-      hksvRecording: this.stream?.isRecordingEnabled ?? false,
-      smartCapable: (featureFlags.smartDetectAudioTypes.length > 0) || (featureFlags.smartDetectTypes.length > 0),
-      smartDetectEnabled: this.hints.smartDetect
-    }), false);
-  }
-
-  // Whether Protect is still reporting a bare motion that trips this camera's motion sensor. Where smart detection trips it instead, bare motion says nothing about it.
+  // Whether Protect is still reporting a motion on a camera whose bare motion is all that trips its motion sensor. Where smart detection trips it, bare motion says
+  // nothing about how long a detection lasts, so nothing is held.
   public override get isMotionOngoing(): boolean {
 
-    return this.deliversBareMotion && this.fromRecord(config => config.isMotionDetected, false);
+    return !this.hints.smartDetect && this.fromRecord(config => config.isMotionDetected, false);
   }
 
   // The HomeKit Secure Video eligibility reconcile action, read from live state: whether the motion sensor HKSV links to stands on this camera, weighed against the
